@@ -1135,6 +1135,8 @@ public final class MainActivity extends ModuleActivity {
         enhancementEntry(models, getString(R.string.custom_model_page), this::openCustomModelPage);
         addEnhancementEntry(models, getString(R.string.appearance_card_title),
                 EnhancementSettingsActivity.APPEARANCE);
+        addEnhancementEntry(models, getString(R.string.texture_card_title),
+                EnhancementSettingsActivity.TEXTURE);
         page.addView(models, SectionCard.stacked(this, 0));
 
         SectionCard gameplay = new SectionCard(this, "",

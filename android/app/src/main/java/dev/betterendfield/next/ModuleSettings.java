@@ -11,6 +11,10 @@ final class ModuleSettings {
     private static final String MODEL_ENABLED = "model_replacement_enabled";
     private static final String MODEL_RUNTIME_ENABLED = "model_runtime_enabled";
     private static final String MODEL_CHARACTER = "model_character";
+    // Install-time texture conversion tier: "auto" keeps the current behavior
+    // (convert only unsupported formats, no resolution cap), "balanced" caps
+    // the longest side at 4096, "compact" at 2048. See TextureTier.
+    static final String TEXTURE_QUALITY = "texture_quality";
     private static final String MODEL_ACTION = "model_action";
     private static final String MODEL_FINAL_LOOP = "model_final_loop";
     private static final String MODEL_FORCE_LOOP = "model_force_loop";
@@ -711,6 +715,14 @@ final class ModuleSettings {
 
     static String getModelCharacter(Context context) {
         return preferences(context).getString(MODEL_CHARACTER, "chr_0013_aglina");
+    }
+
+    static String getTextureQuality(Context context) {
+        return preferences(context).getString(TEXTURE_QUALITY, "auto");
+    }
+
+    static void setTextureQuality(Context context, String tier) {
+        preferences(context).edit().putString(TEXTURE_QUALITY, tier).apply();
     }
 
     static String getModelAction(Context context) {

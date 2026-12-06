@@ -45,7 +45,7 @@ final class BemInstaller {
     }
     interface Inspector { JSONObject inspect(File file,boolean skipValidation) throws Exception; }
     static volatile PendingBundle pendingBundle;
-    static native String convertNative(String input, String output, String rules, boolean astc) throws IOException;
+    static native String convertNative(String input, String output, String rules, boolean astc, int maxSide) throws IOException;
     static native String repairNormalsNative(String input, String output, boolean astc) throws IOException;
     static native String inspectNativeWithOptions(String input, boolean skipValidation) throws IOException;
     static String inspectNative(String input) throws IOException { return inspectNativeWithOptions(input, false); }
@@ -270,7 +270,7 @@ final class BemInstaller {
         if(bemFile.isFile()) {
             TextureSupport.Profile gpu=TextureSupport.probe();
             JSONObject formats=item.report.optJSONObject("texture_formats");
-            boolean rewrite=needsTextureRewrite(formats,gpu);
+            boolean rewrite=needsTextureRewrite(formats,gpu,app);
             android.util.Log.i("BetterEndfieldNext.Install",
                     "install texture decision: "+gpu.describe()+" formats="+formats+" rewrite="+rewrite);
             if(rewrite) {
@@ -281,7 +281,7 @@ final class BemInstaller {
                         :Text.of("正在自动转换手机纹理（RGBA32）…");
                 loadCodec();
                 try {
-                    convertNative(bemFile.getAbsolutePath(),converted.getAbsolutePath(),normalRules(app),gpu.astc);
+                    convertNative(bemFile.getAbsolutePath(),converted.getAbsolutePath(),normalRules(app),gpu.astc,textureTierMaxSide(app));
                     if(!converted.isFile() || converted.length()==0)
                         throw new IOException(Text.of("纹理转换未完成"));
                     java.nio.file.Files.move(converted.toPath(),bemFile.toPath(),
@@ -356,7 +356,10 @@ final class BemInstaller {
         } catch(Throwable ignored) { return "{}"; }
     }
     /** A package keeps its textures only when every format in it is supported. */
-    private static boolean needsTextureRewrite(JSONObject formats, TextureSupport.Profile gpu) {
+    private static boolean needsTextureRewrite(JSONObject formats, TextureSupport.Profile gpu, Context context) {
+        // A quality tier below "auto" forces a re-encode even when every format
+        // is displayable, so oversized art also arrives at the chosen resolution.
+        if(gpu.astc && !"auto".equals(ModuleSettings.getTextureQuality(context))) return true;
         if(formats==null) return false; // The native importer always reports it; absence keeps the old path.
         java.util.Iterator<String> keys=formats.keys();
         while(keys.hasNext()) {
@@ -365,6 +368,14 @@ final class BemInstaller {
             } catch(NumberFormatException ignored) {}
         }
         return false;
+    }
+    /** Texture tier to install-side cap: 0 keeps the format-driven default. */
+    private static int textureTierMaxSide(Context context) {
+        return switch(ModuleSettings.getTextureQuality(context)) {
+            case "balanced" -> 4096;
+            case "compact" -> 2048;
+            default -> 0;
+        };
     }
     private static boolean containsAstcTexture(JSONObject formats) {
         if(formats==null) return false;
@@ -424,14 +435,14 @@ final class BemInstaller {
                     boolean astc=gpu.astc;
                     status=astc?Text.of("正在转换 ASTC 纹理；大包可能需要数分钟…"):Text.of("设备未报告 ASTC，正在生成 RGBA32 资源…");
                     result=new JSONObject(convertNative(source.getAbsolutePath(),output.getAbsolutePath(),
-                            normalRules(app),astc));
+                            normalRules(app),astc,textureTierMaxSide(app)));
                     result.put("texture_mode",astc?"astc":"rgba32");
                     source.delete();
                 } else {
                     result=new JSONObject(inspectNativeWithOptions(source.getAbsolutePath(),skipValidation));
                     gpu=TextureSupport.probe();
                     JSONObject formats=result.optJSONObject("texture_formats");
-                    boolean rewrite=needsTextureRewrite(formats,gpu);
+                    boolean rewrite=needsTextureRewrite(formats,gpu,app);
                     android.util.Log.i("BetterEndfieldNext.Install",
                             "texture decision: "+gpu.describe()+" formats="+formats+" rewrite="+rewrite);
                     if(rewrite) {
@@ -444,7 +455,7 @@ final class BemInstaller {
                         if(!output.renameTo(original)) throw new IOException(Text.of("无法准备纹理转换"));
                         JSONObject inspected=result;
                         result=new JSONObject(convertNative(original.getAbsolutePath(),output.getAbsolutePath(),
-                                normalRules(app),gpu.astc));
+                                normalRules(app),gpu.astc,textureTierMaxSide(app)));
                         result.put("texture_mode",gpu.astc?"astc":"rgba32");
                         result.put("auto_converted",true);
                         if(inspected.optJSONObject("texture_formats")!=null)
@@ -726,7 +737,7 @@ final class BemInstaller {
 
                 status = astc ? Text.of("正在转换为 ASTC 格式并流压缩…")
                         : Text.of("设备不支持 ASTC，正在转换为 RGBA32…");
-                convertNative(bemFile.getAbsolutePath(), tempRepaired.getAbsolutePath(), rules, astc);
+                convertNative(bemFile.getAbsolutePath(), tempRepaired.getAbsolutePath(), rules, astc, textureTierMaxSide(app));
                 if(tempRepaired.isFile() && tempRepaired.length() > 0) {
                     if(bemFile.delete() && tempRepaired.renameTo(bemFile)) {
                         File reportFile = new File(folder, "report.json");

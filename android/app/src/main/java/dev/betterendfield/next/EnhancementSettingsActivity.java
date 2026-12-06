@@ -27,6 +27,7 @@ public final class EnhancementSettingsActivity extends ModuleActivity {
     static final String DASH = "dash";
     static final String OVERLAY = "overlay";
     static final String APPEARANCE = "appearance";
+    static final String TEXTURE = "texture";
 
     private final Map<Integer, SettingRow> rows = new LinkedHashMap<>();
     private final Map<Integer, BooleanSupplier> rowValues = new LinkedHashMap<>();
@@ -43,7 +44,7 @@ public final class EnhancementSettingsActivity extends ModuleActivity {
         feature = getIntent().getStringExtra(EXTRA_FEATURE);
         if (!INTERFACE.equals(feature) && !CAMERA.equals(feature)
                 && !DASH.equals(feature) && !OVERLAY.equals(feature)
-                && !APPEARANCE.equals(feature)) {
+                && !APPEARANCE.equals(feature) && !TEXTURE.equals(feature)) {
             finish();
             return;
         }
@@ -67,6 +68,7 @@ public final class EnhancementSettingsActivity extends ModuleActivity {
             if (INTERFACE.equals(feature)) card = buildInterfaceCard();
             else if (CAMERA.equals(feature)) card = buildCameraCard();
             else if (DASH.equals(feature)) card = buildDashCard();
+            else if (TEXTURE.equals(feature)) card = buildTextureCard();
             else card = buildOverlayCard();
             page.addView(card, SectionCard.stacked(this, 12));
         }
@@ -178,6 +180,27 @@ public final class EnhancementSettingsActivity extends ModuleActivity {
         addDashToggle(card, R.string.dash_jsspsi, () -> ModuleSettings.isDashCharacterEnabled(this, "jsspsi"));
         addDashToggle(card, R.string.dash_jsspsi_quality, () -> ModuleSettings.isJsspsiQualityEnabled(this));
         return card;
+    }
+
+    /** Install-time texture tier: three mutually exclusive rows act as a radio group. */
+    private SectionCard buildTextureCard() {
+        SectionCard card = new SectionCard(this, "", getString(R.string.texture_card_title),
+                getString(R.string.texture_tier_hint));
+        addTextureTierRow(card, R.string.texture_tier_auto, R.string.texture_tier_auto_hint, "auto");
+        addTextureTierRow(card, R.string.texture_tier_balanced, R.string.texture_tier_balanced_hint, "balanced");
+        addTextureTierRow(card, R.string.texture_tier_compact, R.string.texture_tier_compact_hint, "compact");
+        return card;
+    }
+    private void addTextureTierRow(SectionCard card, int title, int hint, String tier) {
+        SettingRow row = new SettingRow(this, getString(title), getString(hint), null);
+        row.initialize(tier.equals(ModuleSettings.getTextureQuality(this)));
+        row.onChanged((button, checked) -> {
+            ModuleSettings.setTextureQuality(EnhancementSettingsActivity.this, tier);
+            refreshControls();
+        });
+        rows.put(title, row);
+        rowValues.put(title, () -> tier.equals(ModuleSettings.getTextureQuality(this)));
+        card.add(row);
     }
 
     /** Mirrors the desktop WeaponAppearancePage: master switch card plus weapon,

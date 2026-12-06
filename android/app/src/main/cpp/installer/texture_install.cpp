@@ -146,7 +146,8 @@ void CancelTextureCompression() {
 
 void ConvertInstalledTexture(const J& manifest,J& texture,std::vector<uint8_t>& bytes,const J& rules,bool astc,
     const std::function<void()>& checkpoint,
-    const std::function<void(unsigned, unsigned, float)>& progress) {
+    const std::function<void(unsigned, unsigned, float)>& progress,
+    unsigned max_side) {
     const auto w=texture.at("width").get<unsigned>(), h=texture.at("height").get<unsigned>(), mips=texture.at("mips").get<unsigned>();
     int format=texture.at("format").get<int>(); bool srgb=texture.at("srgb").get<bool>();
     require(w && h && w<=32768 && h<=32768 && mips && mips<=16,"Invalid texture dimensions");
@@ -188,7 +189,10 @@ void ConvertInstalledTexture(const J& manifest,J& texture,std::vector<uint8_t>& 
     };
     unsigned skip=0;
     auto levelsAfter=[&](unsigned s) {return s<mips?mips-s:1u;};
-    while(std::max(std::max(w>>skip,1u),std::max(h>>skip,1u))>kInstalledTextureSize ||
+    // A quality tier can cap the longest side below the 8192 install limit, so
+    // oversized art still arrives at the chosen resolution; 0 keeps the old rule.
+    const unsigned side_limit=max_side?std::min(max_side,kInstalledTextureSize):kInstalledTextureSize;
+    while(std::max(std::max(w>>skip,1u),std::max(h>>skip,1u))>side_limit ||
           converted(std::max(w>>skip,1u),std::max(h>>skip,1u),levelsAfter(skip))>kInstalledTextureLimit) {
         require(++skip<16,"Texture cannot be reduced to the Android install limit");
     }

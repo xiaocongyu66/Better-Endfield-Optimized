@@ -128,6 +128,16 @@
     <string name="dash_jsspsi_quality">高质量过渡</string>
     <string name="dash_jsspsi_quality_hint">修正每圈回绕时尾巴、后发的甩动和身体的硬切。每帧要改写约 400 根骨，逐帧开销明显高于其它选项，掉帧时关掉即可。</string>
 
+    <!-- texture tier -->
+    <string name="texture_card_title">导入纹理质量</string>
+    <string name="texture_tier_auto">跟随设备（默认）</string>
+    <string name="texture_tier_auto_hint">仅当纹理格式在本机无法显示时才转换，不降低分辨率。</string>
+    <string name="texture_tier_balanced">平衡（最长边 4096）</string>
+    <string name="texture_tier_balanced_hint">即使格式兼容也重新编码为 ASTC 并限制最长边为 4096；导入耗时增加，纹理显存明显下降。</string>
+    <string name="texture_tier_compact">省流（最长边 2048）</string>
+    <string name="texture_tier_compact_hint">最长边限制为 2048，纹理显存最低；衣服细节会变模糊。</string>
+    <string name="texture_tier_hint">选项在导入新模型包或执行「转换手机纹理」时生效，已导入的包不会自动重转。</string>
+
     <!-- overlay -->
     <string name="overlay_card_eyebrow">IN-GAME PANEL</string>
     <string name="overlay_card_title">悬浮窗</string>
