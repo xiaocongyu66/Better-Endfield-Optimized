@@ -22,7 +22,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install test dependencies
-        run: pip install zstandard==0.25.0
+        run: pip install zstandard==0.25.0 pillow
 
       - name: Run BEM tool tests
         working-directory: tools/CustomModel
