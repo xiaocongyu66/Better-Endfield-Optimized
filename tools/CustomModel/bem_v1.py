@@ -543,7 +543,6 @@ class Builder:
                       appearances=[], meshes=[], textures=[])
         self.payloads = []
         self._payload_buckets = {}
-        self._payload_by_id = {}
         # Source catalog entry, when the builder was created from one. Section 15
         # reads `catalog['game']` to fill the baseline; it is never serialized here.
         self.catalog = catalog
@@ -551,18 +550,16 @@ class Builder:
     def payload(self, data):
         # Bucket by (length, prefix hash); only same-length, same-prefix
         # candidates get the full memcmp, so byte equality stays exact without
-        # the O(n^2) scan over every payload seen so far.
+        # the O(n^2) scan over every payload seen so far. No id() cache here:
+        # it would outlive the data objects and could match a recycled address.
         data = bytes(data)
-        index = self._payload_by_id.get(id(data))
+        key = (len(data), hash(data[:65536]))
+        bucket = self._payload_buckets.setdefault(key, [])
+        index = next((i for i in bucket if self.payloads[i] == data), None)
         if index is None:
-            key = (len(data), hash(data[:65536]))
-            bucket = self._payload_buckets.setdefault(key, [])
-            index = next((i for i in bucket if self.payloads[i] == data), None)
-            if index is None:
-                self.payloads.append(data)
-                index = len(self.payloads) - 1
-                bucket.append(index)
-            self._payload_by_id[id(data)] = index
+            self.payloads.append(data)
+            index = len(self.payloads) - 1
+            bucket.append(index)
         return index
 
     def add_legacy(self, raw, profile, appearance_id, name):
