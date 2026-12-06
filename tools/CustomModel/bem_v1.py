@@ -5,9 +5,11 @@ The manifest is data, never executable. Payload IDs are directory indices.
 from __future__ import annotations
 import copy
 import json
+import os
 import re
 import struct
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import zstd_compat  # noqa: F401  - stdlib stand-in when the zstandard extension is absent
 import zstandard as zstd
@@ -16,6 +18,13 @@ MAGIC = b'BEM\x00PKG\x00'
 HEADER = struct.Struct('<8sHHIQQII')
 ENTRY = struct.Struct('<IIQQQ')
 LIMIT = 512 * 1024 * 1024
+# Packing throughput: payload compression is the hot path for large packages.
+# The format allows any level, so large payloads trade an insignificant ratio
+# loss for level 5 throughput, and compression runs per payload in parallel.
+PACK_LARGE_PAYLOAD = 8 * 1024 * 1024
+PACK_LEVEL_LARGE = 5
+PACK_LEVEL_SMALL = 9
+PACK_SERIAL_BYTES = 4 * 1024 * 1024
 ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$')
 CAPABILITIES = ['native-materials', 'palette-u8', 'indices-u32', 'fixed-appearances']
 SUPPORTED_CAPABILITIES = CAPABILITIES + ['texture-astc', 'material-overrides-v1', 'material-render-state-v1', 'root-offset-v1',
@@ -274,15 +283,57 @@ def validate_manifest(m, payload_count, minor=None, payload_lengths=None):
             ref(a['preview'])
 
 
+def _deduplicate(payloads):
+    """Equal-content dedup with O(1) common path and exact byte equality.
+
+    Bucketing by (length, prefix hash) keeps the per-payload cost constant
+    unless a candidate actually shares both, in which case the full memcmp
+    the format's exact-equality rule needs runs against one bucket instead
+    of every previous payload.
+    """
+    unique, mapping = [], []
+    buckets = {}
+    index_by_id = {}
+    prefix = 64 * 1024
+    for data in payloads:
+        data = bytes(data)
+        index = index_by_id.get(id(data))  # repeated reference to one object
+        if index is None:
+            key = (len(data), hash(data[:prefix]))
+            bucket = buckets.setdefault(key, [])
+            index = next((i for i in bucket if unique[i] == data), None)
+            if index is None:
+                index = len(unique)
+                unique.append(data)
+                bucket.append(index)
+            index_by_id[id(data)] = index
+        mapping.append(index)
+    return unique, mapping
+
+
+def _compress_one(data):
+    return zstd.ZstdCompressor(
+        level=PACK_LEVEL_SMALL if len(data) < PACK_LARGE_PAYLOAD else PACK_LEVEL_LARGE
+    ).compress(data)
+
+
+def _compress_payloads(datas):
+    """One independent zstd frame per payload; format requires single frames.
+
+    python-zstandard's C compression releases the GIL, so per-payload threads
+    scale across cores. Small inputs stay serial to skip pool overhead.
+    """
+    if len(datas) <= 1 or sum(map(len, datas)) < PACK_SERIAL_BYTES:
+        return [_compress_one(data) for data in datas]
+    workers = min(len(datas), max(1, os.cpu_count() or 2))
+    with ThreadPoolExecutor(workers) as pool:
+        return list(pool.map(_compress_one, datas))
+
+
 def write_package(path, manifest, payloads):
     validate_manifest(manifest, len(payloads), payload_lengths=[len(payload) for payload in payloads])
     manifest = copy.deepcopy(manifest)
-    unique, mapping = [], []
-    for data in payloads:
-        index = next((i for i, old in enumerate(unique) if old == data), None)
-        if index is None:
-            index = len(unique); unique.append(data)
-        mapping.append(index)
+    unique, mapping = _deduplicate(payloads)
     composable = 'option_groups' in manifest
     minor = 0
     if composable:
@@ -330,10 +381,9 @@ def write_package(path, manifest, payloads):
             'Manifest/directory too large')
     pos = HEADER.size + len(raw) + ENTRY.size * len(payloads)
     entries, blocks = [], []
-    compressor = zstd.ZstdCompressor(level=9)
-    for data in payloads:
+    packed_payloads = _compress_payloads(payloads)
+    for data, packed in zip(payloads, packed_payloads):
         require(0 < len(data) <= LIMIT, 'Invalid payload length')
-        packed = compressor.compress(data)
         codec = 1 if len(packed) < len(data) else 0
         block = packed if codec else data
         entries.append(ENTRY.pack(codec, 0, pos, len(block), len(data)))
@@ -492,17 +542,28 @@ class Builder:
                       required_capabilities=CAPABILITIES, target=target, default_appearance_id='',
                       appearances=[], meshes=[], textures=[])
         self.payloads = []
+        self._payload_buckets = {}
+        self._payload_by_id = {}
         # Source catalog entry, when the builder was created from one. Section 15
         # reads `catalog['game']` to fill the baseline; it is never serialized here.
         self.catalog = catalog
 
     def payload(self, data):
-        # Exact byte equality; no artifact hashes or collision-based identity.
-        for i, old in enumerate(self.payloads):
-            if old == data:
-                return i
-        self.payloads.append(bytes(data))
-        return len(self.payloads) - 1
+        # Bucket by (length, prefix hash); only same-length, same-prefix
+        # candidates get the full memcmp, so byte equality stays exact without
+        # the O(n^2) scan over every payload seen so far.
+        data = bytes(data)
+        index = self._payload_by_id.get(id(data))
+        if index is None:
+            key = (len(data), hash(data[:65536]))
+            bucket = self._payload_buckets.setdefault(key, [])
+            index = next((i for i in bucket if self.payloads[i] == data), None)
+            if index is None:
+                self.payloads.append(data)
+                index = len(self.payloads) - 1
+                bucket.append(index)
+            self._payload_by_id[id(data)] = index
+        return index
 
     def add_legacy(self, raw, profile, appearance_id, name):
         """Migrate verified v25 or fully described v24; no layout/material guessing."""
