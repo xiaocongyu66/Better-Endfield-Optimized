@@ -289,24 +289,22 @@ def _deduplicate(payloads):
     Bucketing by (length, prefix hash) keeps the per-payload cost constant
     unless a candidate actually shares both, in which case the full memcmp
     the format's exact-equality rule needs runs against one bucket instead
-    of every previous payload.
+    of every previous payload. No id() cache: bytes() of a bytearray or
+    memoryview input builds a fresh object each round, and a recycled
+    address would hit a stale index without the memcmp.
     """
     unique, mapping = [], []
     buckets = {}
-    index_by_id = {}
     prefix = 64 * 1024
     for data in payloads:
         data = bytes(data)
-        index = index_by_id.get(id(data))  # repeated reference to one object
+        key = (len(data), hash(data[:prefix]))
+        bucket = buckets.setdefault(key, [])
+        index = next((i for i in bucket if unique[i] == data), None)
         if index is None:
-            key = (len(data), hash(data[:prefix]))
-            bucket = buckets.setdefault(key, [])
-            index = next((i for i in bucket if unique[i] == data), None)
-            if index is None:
-                index = len(unique)
-                unique.append(data)
-                bucket.append(index)
-            index_by_id[id(data)] = index
+            index = len(unique)
+            unique.append(data)
+            bucket.append(index)
         mapping.append(index)
     return unique, mapping
 
