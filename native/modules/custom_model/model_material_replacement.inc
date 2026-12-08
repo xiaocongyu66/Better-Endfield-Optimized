@@ -220,7 +220,9 @@ bool ReplayCacheMaterialProperties(void* material,void* source,const RendererMat
     }
     return true;
 }
-bool ApplyRendererMaterialReplacement(const PreparedBinding& binding,RendererMaterialCacheSnapshot& snapshot) {
+bool ApplyRendererMaterialReplacement(const PreparedBinding& binding,RendererMaterialCacheSnapshot& snapshot,
+    bool& helper_unsupported) {
+    helper_unsupported=false;
     if (!snapshot.replacement) return !snapshot.replacing;
     auto& properties=*snapshot.replacement;auto& api=g_material_cache_api;
     void* map=properties.map.Get();std::unordered_set<void*> sources;
@@ -235,6 +237,15 @@ bool ApplyRendererMaterialReplacement(const PreparedBinding& binding,RendererMat
     if (!ok) {Log("[MaterialCacheSync] CreateReplaceMaterial call failed");return false;}
     void* copies=ReadMaterialCacheField(snapshot.info.Get(),api.replacements);
     if (!copies || ArrayLength(copies)!=ArrayLength(binding.custom_materials)) {
+        // A receiver the helper does not manage for replacement (observed on
+        // trimmed LOD1 face renderers of player-controlled clones) yields no
+        // copies. The caller already applied the direct material swap, so skip
+        // helper sync instead of failing the whole resource commit.
+        if (ArrayLength(binding.custom_materials)>0 && (!copies || ArrayLength(copies)==0)) {
+            helper_unsupported=true;
+            Log("[MaterialCacheSync] Helper replacement unsupported (no copies); keeping direct material swap");
+            return true;
+        }
         Log("[MaterialCacheSync] Replacement count mismatch copies="+std::to_string(copies?ArrayLength(copies):-1)+
             " custom="+std::to_string(ArrayLength(binding.custom_materials)));
         return false;

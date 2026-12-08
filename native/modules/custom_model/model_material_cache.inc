@@ -107,6 +107,10 @@ struct RendererMaterialCacheSnapshot {
     int32_t submeshes=0;
     uint8_t replacing=0;
     bool touched=false;
+    // The game helper produced no replacement copies for this receiver (seen on
+    // trimmed LOD1 face renderers of player-controlled clones). The direct
+    // material swap already applied by the caller stands; helper sync is skipped.
+    bool helper_unsupported=false;
     std::shared_ptr<RendererMaterialReplacementSnapshot> replacement;
 };
 bool PrepareRendererMaterialReplacement(void* controller,RendererMaterialCacheSnapshot& snapshot);
@@ -239,9 +243,14 @@ bool ApplyRendererMaterialCache(const PreparedBinding& binding) {
         ReadMaterialCacheField(info,api.source)!=materials) reason="write-source";
     else if (!WriteMaterialCacheInt(info,api.submeshes,count) ||
         !ReadMaterialCacheValue(info,api.submeshes,current) || current!=count) reason="write-submeshes";
-    else if (!ApplyRendererMaterialReplacement(binding,snapshot)) reason="replacement";
-    else if (!RecomposeRendererMaterialCache(snapshot)) reason="recompose";
-    else if (!MaterialCachePrefixMatches(binding.renderer,snapshot.replacing?ReadMaterialCacheField(info,api.replacements):materials)) reason="prefix";
+    else if (!ApplyRendererMaterialReplacement(binding,snapshot,snapshot.helper_unsupported)) reason="replacement";
+    // A helper that produced no copies leaves the receiver to the direct
+    // ApplyRendererMaterials swap the caller already performed; the written
+    // source/submeshes still let a later helper _Init rebuild from our materials.
+    else if (!snapshot.helper_unsupported &&
+        !RecomposeRendererMaterialCache(snapshot)) reason="recompose";
+    else if (!snapshot.helper_unsupported &&
+        !MaterialCachePrefixMatches(binding.renderer,snapshot.replacing?ReadMaterialCacheField(info,api.replacements):materials)) reason="prefix";
     if (reason) {
         Log("[MaterialCacheSync] Cache commit verification failed; transaction rollback required reason="+std::string(reason)+
             " renderer="+DescribeBindingObject(binding.renderer));return false;
@@ -256,8 +265,11 @@ bool RestoreRendererMaterialCache(const PreparedBinding& binding) {
     const bool source_ok=WriteMaterialCacheObject(info,api.source,source) && ReadMaterialCacheField(info,api.source)==source;
     const bool count_ok=WriteMaterialCacheInt(info,api.submeshes,snapshot.submeshes) &&
         ReadMaterialCacheValue(info,api.submeshes,count) && count==snapshot.submeshes;
-    const bool replacement_ok=RestoreRendererMaterialReplacement(snapshot);
-    const bool compose_ok=RecomposeRendererMaterialCache(snapshot);
+    const bool replacement_ok=snapshot.helper_unsupported || RestoreRendererMaterialReplacement(snapshot);
+    // An unsupported helper never managed the receiver, and its empty
+    // replacement list must not be recomposed over the caller-restored
+    // original materials.
+    const bool compose_ok=snapshot.helper_unsupported || RecomposeRendererMaterialCache(snapshot);
     if (source_ok && count_ok && replacement_ok && compose_ok) snapshot.touched=false;
     // An incomplete restore leaves the receiver between generations; log it so
     // a stuck magenta surface is traceable to the exact field.
