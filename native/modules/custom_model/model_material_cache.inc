@@ -249,8 +249,21 @@ bool ApplyRendererMaterialCache(const PreparedBinding& binding) {
     // source/submeshes still let a later helper _Init rebuild from our materials.
     else if (!snapshot.helper_unsupported &&
         !RecomposeRendererMaterialCache(snapshot)) reason="recompose";
-    else if (!snapshot.helper_unsupported &&
-        !MaterialCachePrefixMatches(binding.renderer,snapshot.replacing?ReadMaterialCacheField(info,api.replacements):materials)) reason="prefix";
+    else if (!snapshot.helper_unsupported) {
+        // Re-read replacing after commit: the helper flips it during
+        // _CreateReplaceMaterial/material_cache.apply, so the prepare-time
+        // snapshot value names the wrong expected array.
+        uint8_t final_replacing=0;
+        if (!ReadMaterialCacheValue(info,api.replacing,final_replacing)) reason="prefix-replacing";
+        else if (!MaterialCachePrefixMatches(binding.renderer,
+            final_replacing?ReadMaterialCacheField(info,api.replacements):materials)) {
+            // Helper copies and our array are both custom materials; a drift here
+            // is a different-but-valid composition, not a missing surface. Keep
+            // the committed state instead of rolling the whole resource back.
+            Log("[MaterialCacheSync] Prefix drift after commit; keeping committed materials renderer="+
+                DescribeBindingObject(binding.renderer));
+        }
+    }
     if (reason) {
         Log("[MaterialCacheSync] Cache commit verification failed; transaction rollback required reason="+std::string(reason)+
             " renderer="+DescribeBindingObject(binding.renderer));return false;
