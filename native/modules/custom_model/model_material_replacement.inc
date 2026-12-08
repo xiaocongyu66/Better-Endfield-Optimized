@@ -232,9 +232,13 @@ bool ApplyRendererMaterialReplacement(const PreparedBinding& binding,RendererMat
     }
     properties.create_attempted=true;bool ok=false;void* args[]{snapshot.info.Get(),properties.group.Get()};
     InvokeMaterialCacheList(properties.controller.Get(),"_CreateReplaceMaterial",args,2,ok);
-    if (!ok) return false;
+    if (!ok) {Log("[MaterialCacheSync] CreateReplaceMaterial call failed");return false;}
     void* copies=ReadMaterialCacheField(snapshot.info.Get(),api.replacements);
-    if (!copies || ArrayLength(copies)!=ArrayLength(binding.custom_materials)) return false;
+    if (!copies || ArrayLength(copies)!=ArrayLength(binding.custom_materials)) {
+        Log("[MaterialCacheSync] Replacement count mismatch copies="+std::to_string(copies?ArrayLength(copies):-1)+
+            " custom="+std::to_string(ArrayLength(binding.custom_materials)));
+        return false;
+    }
     std::unordered_set<void*> seen;
     for (int i=0;i<ArrayLength(copies);++i) {
         void* copy=ArrayValue(copies,i);if (!copy) return false;

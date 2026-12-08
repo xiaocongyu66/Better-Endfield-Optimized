@@ -215,31 +215,36 @@ bool ApplyRendererMaterialCache(const PreparedBinding& binding) {
     void* info=snapshot.info.Get();int32_t count=-1,current=-1;uint8_t replacing=0;
     int32_t target_id=0,cached_id=0;std::vector<int32_t> current_ids;
     // Capture immediately before commit, and refuse any changed cache state.
-    if (!info || ReadMaterialCacheField(info,api.source)!=snapshot.source.Get() ||
-        !ReadMaterialCacheValue(info,api.submeshes,current) || current!=snapshot.submeshes ||
-        !ReadMaterialCacheValue(info,api.replacing,replacing) || replacing!=snapshot.replacing ||
-        ReadMaterialCacheField(info,api.replacements)!=snapshot.replacements.Get() ||
-        !MaterialCacheSourceIds(snapshot.source.Get(),current_ids) || current_ids!=snapshot.source_ids ||
-        (binding.copied_donor_materials && !binding.saved_original &&
-            ArrayLength(binding.custom_materials)!=static_cast<int>(snapshot.source_ids.size())) ||
-        !InvokeValue(Contract("object.instance_id"),binding.renderer,nullptr,target_id) || !target_id ||
-        !InvokeValue(Contract("object.instance_id"),ReadMaterialCacheField(info,api.renderer),nullptr,cached_id) ||
-        cached_id!=target_id ||
-        !InvokeValue(Contract("mesh.get_sub_mesh_count"),binding.custom_mesh,nullptr,count) || count<0 || count>4096) {
-        Log("[MaterialCacheSync] Cache state changed or invalid before commit; binding refused renderer="+
-            DescribeBindingObject(binding.renderer));return false;
+    // The reason token names the first failing step; behavior is unchanged.
+    const char* reason=nullptr;
+    if (!info) reason="info";
+    else if (ReadMaterialCacheField(info,api.source)!=snapshot.source.Get()) reason="source";
+    else if (!ReadMaterialCacheValue(info,api.submeshes,current) || current!=snapshot.submeshes) reason="submeshes";
+    else if (!ReadMaterialCacheValue(info,api.replacing,replacing) || replacing!=snapshot.replacing) reason="replacing";
+    else if (ReadMaterialCacheField(info,api.replacements)!=snapshot.replacements.Get()) reason="replacements";
+    else if (!MaterialCacheSourceIds(snapshot.source.Get(),current_ids) || current_ids!=snapshot.source_ids) reason="source-ids";
+    else if (binding.copied_donor_materials && !binding.saved_original &&
+            ArrayLength(binding.custom_materials)!=static_cast<int>(snapshot.source_ids.size())) reason="donor-count";
+    else if (!InvokeValue(Contract("object.instance_id"),binding.renderer,nullptr,target_id) || !target_id) reason="renderer-id";
+    else if (!InvokeValue(Contract("object.instance_id"),ReadMaterialCacheField(info,api.renderer),nullptr,cached_id) ||
+            cached_id!=target_id) reason="cache-renderer-id";
+    else if (!InvokeValue(Contract("mesh.get_sub_mesh_count"),binding.custom_mesh,nullptr,count) || count<0 || count>4096) reason="submesh-count";
+    if (reason) {
+        Log("[MaterialCacheSync] Cache state changed or invalid before commit; binding refused reason="+std::string(reason)+
+            " renderer="+DescribeBindingObject(binding.renderer));return false;
     }
     snapshot.touched=true;
     void* materials=binding.custom_materials;
     if (!WriteMaterialCacheObject(info,api.source,materials) ||
-        ReadMaterialCacheField(info,api.source)!=materials ||
-        !WriteMaterialCacheInt(info,api.submeshes,count) ||
-        !ReadMaterialCacheValue(info,api.submeshes,current) || current!=count ||
-        !ApplyRendererMaterialReplacement(binding,snapshot) ||
-        !RecomposeRendererMaterialCache(snapshot) ||
-        !MaterialCachePrefixMatches(binding.renderer,snapshot.replacing?ReadMaterialCacheField(info,api.replacements):materials)) {
-        Log("[MaterialCacheSync] Cache commit verification failed; transaction rollback required renderer="+
-            DescribeBindingObject(binding.renderer));return false;
+        ReadMaterialCacheField(info,api.source)!=materials) reason="write-source";
+    else if (!WriteMaterialCacheInt(info,api.submeshes,count) ||
+        !ReadMaterialCacheValue(info,api.submeshes,current) || current!=count) reason="write-submeshes";
+    else if (!ApplyRendererMaterialReplacement(binding,snapshot)) reason="replacement";
+    else if (!RecomposeRendererMaterialCache(snapshot)) reason="recompose";
+    else if (!MaterialCachePrefixMatches(binding.renderer,snapshot.replacing?ReadMaterialCacheField(info,api.replacements):materials)) reason="prefix";
+    if (reason) {
+        Log("[MaterialCacheSync] Cache commit verification failed; transaction rollback required reason="+std::string(reason)+
+            " renderer="+DescribeBindingObject(binding.renderer));return false;
     }
     return true;
 }
@@ -254,5 +259,11 @@ bool RestoreRendererMaterialCache(const PreparedBinding& binding) {
     const bool replacement_ok=RestoreRendererMaterialReplacement(snapshot);
     const bool compose_ok=RecomposeRendererMaterialCache(snapshot);
     if (source_ok && count_ok && replacement_ok && compose_ok) snapshot.touched=false;
+    // An incomplete restore leaves the receiver between generations; log it so
+    // a stuck magenta surface is traceable to the exact field.
+    if (!(source_ok && count_ok && replacement_ok && compose_ok))
+        Log("[MaterialCacheSync] Restore incomplete source="+std::to_string(source_ok)+" count="+std::to_string(count_ok)+
+            " replacement="+std::to_string(replacement_ok)+" compose="+std::to_string(compose_ok)+
+            " renderer="+DescribeBindingObject(binding.renderer));
     return source_ok && count_ok && replacement_ok && compose_ok;
 }
